@@ -1,0 +1,20 @@
+{
+  "background": "data/50%BG.txt",
+  "samples": {
+    "sample1": [
+      "data/sample1_point1.txt",
+      "data/sample1_point2.txt",
+      "data/sample1_point3.txt"
+    ],
+    "sample2": [
+      "data/sample2_point1.txt",
+      "data/sample2_point2.txt",
+      "data/sample2_point3.txt"
+    ],
+    "sample3": [
+      "data/sample3_point1.txt",
+      "data/sample3_point2.txt",
+      "data/sample3_point3.txt"
+    ]
+  }
+}

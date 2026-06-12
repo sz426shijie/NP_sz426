@@ -1,0 +1,58 @@
+scan2
+
+532
+
+angle  power meter*10^6    microscope uW	constant
+10	18.27			0.77	
+30	33.01			1.42
+50	48.05			1.84		 0.035381750465549346
+30	33.01 			1.42	
+10	18.27			0.77
+ 
+
+
+820
+
+
+angle  power meter*10^6    microscope uW	constant
+240	20.21
+330	51.19
+0	93.77
+20	137.37
+30	166.07
+40	203.82		
+50      256.79					0.097
+60	314.21
+80	382.44
+100	471.12
+
+
+NPoM_510
+NPoM_511
+NPoM_512
+
+
+df_after_spec
+df_before_spec
+df_wl
+kinetics_532
+kinetics_532_int_time
+kinetics_532_power
+kinetics_532_wavelengths
+kinetics_820
+kinetics_820_int_time
+kinetics_820_power
+kinetics_820_wavelengths
+
+
+df_after
+df_before
+df_wavelengths
+pl_532
+pl_532_int_times
+pl_532_powers
+pl_532_wavelengths
+pl_820
+pl_820_int_times
+pl_820_powers
+pl_820_wavelengths

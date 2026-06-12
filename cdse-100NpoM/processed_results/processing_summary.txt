@@ -1,0 +1,15 @@
+Raman Spectrum Data Processing Summary
+==================================================
+
+Number of processed samples: 2
+
+Sample: GFA-
+  - Number of individual spectra: 3
+  - Wavenumber range: 98.24 - 3199.99 cm⁻¹
+  - Number of data points: 4060
+
+Sample: GFA+
+  - Number of individual spectra: 3
+  - Wavenumber range: 98.24 - 3199.99 cm⁻¹
+  - Number of data points: 4060
+

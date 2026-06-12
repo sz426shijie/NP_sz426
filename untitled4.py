@@ -1,0 +1,542 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Mon Jan  6 09:54:21 2025
+
+@author: cj
+
+Kinetic measurment code for lab1
+
+"""
+
+
+import numpy as np
+import matplotlib.pyplot as plt
+import h5py
+from collections import defaultdict
+from scipy.signal import savgol_filter as sgFilt
+from scipy.signal import butter, filtfilt
+
+def butterLowpassFiltFilt(data, cutoff=1500, fs=60000, order=1):
+    '''Smoothes data without shifting it'''
+    nyq = 0.5 * fs
+    normalCutoff = cutoff / nyq
+    b, a = butter(order, normalCutoff, btype='low', analog=False)
+    yFiltered = filtfilt(b, a, data)
+    return yFiltered
+
+def reduceNoise(y, factor=10, cutoff=1500, fs=60000, pl=False):
+    if pl:
+        ySmooth = sgFilt(y, window_length=221, polyorder=7)
+    
+    ySmooth = butterLowpassFiltFilt(y, cutoff=cutoff, fs=fs)
+    yNoise = y - ySmooth
+    yNoise /= factor
+    y = ySmooth + yNoise
+    return y
+
+def wl_mask_splitting(wl, data, low_lim, high_lim):
+    wl_mask = (wl >= low_lim) & (wl <= high_lim)
+    filtered_wl = wl[wl_mask]
+    filtered_data = data[wl_mask]
+    return filtered_wl, filtered_data
+
+def print_hdf5_structure(file_path):
+    """Print the structure of the HDF5 file for debugging"""
+    def print_attrs(name, obj):
+        print(name)
+        if isinstance(obj, h5py.Dataset):
+            print(f"    Shape: {obj.shape}, Type: {obj.dtype}")
+            for key, val in obj.attrs.items():
+                print(f"    Attribute - {key}: {val}")
+    
+    with h5py.File(file_path, 'r') as f:
+        f.visititems(print_attrs)
+
+def process_df(df_data, df_ref, df_bg, df_wl, low_lim_DF, high_lim_DF):
+    df_data = np.max(df_data, axis=0)
+    # 添加一个小数避免除零
+    denominator = (df_ref - df_bg)
+    denominator = np.where(denominator == 0, np.nan, denominator)  # 将零替换为 nan
+    df_spec = (df_data - df_bg) / denominator
+    df_spec = np.nan_to_num(df_spec, nan=0.0)  # 将 nan 替换为 0
+    df_wl, df_spec = wl_mask_splitting(df_wl, df_spec, low_lim_DF, high_lim_DF)
+    df_spec = reduceNoise(df_spec) * 100
+    return df_wl, df_spec
+
+def load_and_process_data(file_path, scan_folder='scan2_z532-820z', particle_range=(0, 1)):
+    with h5py.File(file_path, 'r') as f:
+        scan_group = f[scan_folder]
+        particles = {}
+        
+        # Background mapping dictionary
+        bg_mapping = {
+            '5s': 'bg_laser_off_5s',
+            '10s': 'bg_laser_off_10',
+            '15s': 'bg_laser_off_15s'
+        }
+        
+        for i in range(particle_range[0], particle_range[1] + 1):
+            particle_name = f'Particle_{i}'
+            if particle_name in scan_group:
+                print(f"Processing {particle_name}")
+                particle_data = scan_group[particle_name]
+                
+                # Load DF data
+                df_before = particle_data['z_scan_0']
+                df_after = particle_data['z_scan_1']
+                df_ref = particle_data['z_scan_0'].attrs['reference']
+                df_bg = particle_data['z_scan_0'].attrs['background']
+                df_wl = particle_data['z_scan_0'].attrs['wavelengths']
+                
+                # Process DF data
+                df_wl_before, df_before_processed = process_df(df_before, df_ref, df_bg, df_wl, low_lim_DF, high_lim_DF)
+                df_wl_after, df_after_processed = process_df(df_after, df_ref, df_bg, df_wl, low_lim_DF, high_lim_DF)
+                
+                # Load backgrounds from scan_1/Particle_0/Power_Series820
+                backgrounds = {}
+                try:
+                    bg_group = f['AndorData']
+                    for int_time, bg_name in bg_mapping.items():
+                        if bg_name in bg_group:
+                            backgrounds[int_time] = bg_group[bg_name][()]
+                except KeyError as e:
+                    print(f"Warning: Could not load backgrounds: {e}")
+                
+                # Process 532nm power series
+                pl_532_data = []
+                pl_532_powers = []
+                pl_532_int_times = []
+                if 'Power_Series532' in particle_data:
+                    power_group = particle_data['Power_Series532']
+                    for angle_name in ['angle_10.0_0', 'angle_30.0', 'angle_50.0', 
+                                     'angle_30.0_0', 'angle_10.0_0']:
+                        if isinstance(power_group[angle_name], h5py.Dataset):
+                            pl_series = power_group[angle_name][()]
+                            power = power_group[angle_name].attrs['measured_power'] * POWER_CORRECTION_532
+                            int_time = power_group[angle_name].attrs['integration_time']
+                            
+                            pl_532_data.append(pl_series)
+                            pl_532_powers.append(power)
+                            pl_532_int_times.append(int_time)
+                            
+                            if 'wavelengths' in power_group[angle_name].attrs:
+                                pl_wavelengths = power_group[angle_name].attrs['wavelengths']
+                                
+                # Process 820nm power series with corresponding backgrounds
+                pl_820_data = []
+                pl_820_powers = []
+                pl_820_int_times = []
+                if 'Power_Series820' in particle_data:
+                    power_group = particle_data['Power_Series820']
+                    for angle_name in  ['angle_240.0', 'angle_330.0', 'angle_0.0', 'angle_20.0', 'angle_30.0', 
+                                     'angle_40.0', 'angle_50.0', 'angle_60.0', 'angle_80.0', 'angle_100.0',
+                                     'angle_80.0_0', 'angle_60.0_0', 'angle_50.0_0', 'angle_40.0_0', 
+                                     'angle_30.0_0', 'angle_20.0_0', 'angle_0.0_0', 
+                                     'angle_330.0_0','angle_240.0_0']:
+                        if isinstance(power_group[angle_name], h5py.Dataset):
+                            pl_series = power_group[angle_name][()]
+                            power = power_group[angle_name].attrs['measured_power'] * POWER_CORRECTION_820
+                            int_time = power_group[angle_name].attrs['integration_time']
+                            
+                            # Match with appropriate background
+                            int_time_str = f"{int(int_time)}s"
+                            if int_time_str in backgrounds:
+                                # Subtract corresponding background
+                                pl_series = pl_series - backgrounds[int_time_str]
+                            else:
+                                print(f"Warning: No matching background for integration time {int_time_str}")
+                            
+                            pl_820_data.append(pl_series)
+                            pl_820_powers.append(power)
+                            pl_820_int_times.append(int_time)
+                
+                # Process PL data with wavelength filtering
+                pl_532_processed, wl_532 = process_pl(pl_532_data, pl_532_powers, pl_wavelengths, '532', pl_532_int_times) if pl_532_data else ([], None)
+                pl_820_processed, wl_820 = process_pl(pl_820_data, pl_820_powers, pl_wavelengths, '820', pl_820_int_times) if pl_820_data else ([], None)
+                
+                # Store processed data
+                particles[particle_name] = {
+                    'df_before': df_before_processed,
+                    'df_after': df_after_processed,
+                    'df_wavelengths': df_wl_before,
+                    'pl_532': pl_532_processed,
+                    'pl_532_powers': np.array(pl_532_powers) if pl_532_powers else None,
+                    'pl_532_wavelengths': wl_532,
+                    'pl_532_int_times': np.array(pl_532_int_times) if pl_532_int_times else None,
+                    'pl_820': pl_820_processed,
+                    'pl_820_powers': np.array(pl_820_powers) if pl_820_powers else None,
+                    'pl_820_wavelengths': wl_820,
+                    'pl_820_int_times': np.array(pl_820_int_times) if pl_820_int_times else None
+                }
+                
+            else:
+                print(f"{particle_name} not found in the file")
+                print('Total available particle number:', len(list(scan_group.keys())))
+                
+    return particles
+
+
+
+def process_pl(pl_data, powers, wavelengths=None, wavelength_type=None, int_times=None):
+    """
+    Process PL data with individual integration times for each spectrum
+    
+    Parameters:
+    -----------
+    pl_data : list
+        List of PL spectra
+    powers : list
+        List of corresponding powers
+    wavelengths : array
+        Wavelength array
+    wavelength_type : str
+        Either '532' or '820' to specify which wavelength filtering to apply
+    int_times : list
+        List of integration times for each spectrum
+    """
+    processed_pl = []
+    filtered_wavelengths = wavelengths
+    
+    for pl, power, int_time in zip(pl_data, powers, int_times):
+        processed = pl - np.min(pl)  # Background subtraction
+        processed = processed / power  # Power normalization
+        processed = processed / int_time  # Integration time normalization
+        processed = reduceNoise(processed)  # Noise reduction
+        
+        # Apply wavelength filtering for 820nm data
+        if wavelength_type == '820' and wavelengths is not None:
+            filtered_wavelengths, processed = wl_mask_splitting(wavelengths, processed, 600, 700)
+            processed = reduceNoise(processed)
+            
+        # Ensure no negative values
+        processed = processed - np.min(processed)
+        
+        processed_pl.append(processed)
+    
+    return processed_pl, filtered_wavelengths
+
+
+def plot_data(particles):
+    """
+    Plot the processed data including both 532nm and 820nm power series
+    """
+    plt.rcParams.update({
+        'font.family': 'Arial',
+        'font.size': 11,
+        'axes.labelsize': 16,
+        'axes.titlesize': 18,
+        'xtick.labelsize': 14,
+        'ytick.labelsize': 14
+    })
+    
+    for particle_name, data in particles.items():
+        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(12, 15), sharex=True)
+        
+        # Plot DF data
+        x_df = data['df_wavelengths']
+        ax1.plot(x_df, data['df_before'], label='Before Laser Pump')
+        ax1.plot(x_df, data['df_after'], label='After Laser Pump')
+        ax1.set_ylabel('Scattering intensity(%)')
+        ax1.legend(frameon=False)
+        
+        # Plot 532nm PL data
+        if data['pl_532'] is not None and len(data['pl_532']) > 0:  # 检查数据是否存在
+            x_pl_532 = data['pl_532_wavelengths']
+            for i, (pl, power) in enumerate(zip(data['pl_532'], data['pl_532_powers'])):
+                label = f'532nm Power: {power:.1f} µW'
+                ax2.plot(x_pl_532, pl, label=label)
+            ax2.set_ylabel('PL intensity\n(cts mW$^{-1}$ s$^{-1}$)')
+            ax2.legend(frameon=False)
+            #ax2.set_yscale('log')
+        
+        # Plot 820nm PL data
+        if data['pl_820'] is not None and len(data['pl_820']) > 0:  # 检查数据是否存在
+            x_pl_820 = data['pl_820_wavelengths']
+            for i, (pl, power) in enumerate(zip(data['pl_820'], data['pl_820_powers'])):
+                label = f'820nm Power: {power:.1f} µW'
+                ax3.plot(x_pl_820, pl, label=label)
+            ax3.set_xlabel('Wavelength (nm)')
+            ax3.set_ylabel('PL intensity\n(cts mW$^{-1}$ s$^{-1}$)')
+            ax3.legend(frameon=False)
+            #ax3.set_yscale('log')
+        
+        # Set shared x-axis range
+        x_min = min(x_df.min(), min(data['pl_532_wavelengths'].min() if data['pl_532'] else float('inf'),
+                                  data['pl_820_wavelengths'].min() if data['pl_820'] else float('inf')))
+        x_max = max(x_df.max(), max(data['pl_532_wavelengths'].max() if data['pl_532'] else float('-inf'),
+                                  data['pl_820_wavelengths'].max() if data['pl_820'] else float('-inf')))
+        ax1.set_xlim(x_min, x_max)
+        
+        # Remove x-axis labels from top subplots
+        ax1.tick_params(labelbottom=False)
+        ax2.tick_params(labelbottom=False)
+        
+        plt.tight_layout()
+        plt.show()
+
+def analyze_sequence_dependence(particles, wavelength=532):
+    """
+    Analyze sequence dependence for either 532nm or 820nm series
+    """
+    def calculate_area(pl_spectrum, wavelengths):
+        return np.trapz(pl_spectrum, wavelengths)
+    
+    plt.rcParams.update({
+        'font.family': 'Arial',
+        'font.size': 12,
+        'axes.labelsize': 12,
+        'axes.titlesize': 14,
+        'xtick.labelsize': 10,
+        'ytick.labelsize': 10
+    })
+    
+    for particle_name, data in particles.items():
+        pl_data = data[f'pl_{wavelength}']
+        powers = data[f'pl_{wavelength}_powers']  # Convert to µW
+        wavelengths = data['pl_wavelengths']
+        
+        # Calculate integrated intensities
+        integrated_intensities = [calculate_area(spectrum, wavelengths) 
+                                for spectrum in pl_data]
+        
+        # Create sequence numbers
+        sequence = list(range(1, len(powers) + 1))
+        
+        plt.figure(figsize=(8, 6))
+        plt.plot(sequence, integrated_intensities, 'o-', color='blue', markersize=8)
+        
+        # Label points with power values
+        for i, (seq, intensity, power) in enumerate(zip(sequence, integrated_intensities, powers)):
+            plt.annotate(f'{power:.1f} µW', 
+                        (seq, intensity),
+                        xytext=(0, 10), 
+                        textcoords='offset points',
+                        ha='center',
+                        fontsize=9)
+        
+        plt.xticks(sequence)
+        plt.xlabel('Measurement Sequence')
+        plt.ylabel('Integrated PL Intensity (a.u.)')
+        plt.title(f'{particle_name} - {wavelength}nm Sequential Analysis')
+        #plt.yscale('log')
+        
+        # Add arrows showing measurement sequence
+        for i in range(len(sequence)-1):
+            plt.annotate('', 
+                        xy=(sequence[i+1], integrated_intensities[i+1]),
+                        xytext=(sequence[i], integrated_intensities[i]),
+                        arrowprops=dict(arrowstyle='->',
+                                      color='gray',
+                                      alpha=0.5))
+        
+        plt.tight_layout()
+        plt.show()
+
+
+def check_intensity_in_range(spectrum, wavelengths, range_limits):
+    """Helper function to check max intensity within specified range"""
+    if range_limits:
+        min_wl, max_wl = range_limits
+        mask = (wavelengths >= min_wl) & (wavelengths <= max_wl)
+        return np.max(spectrum[mask])
+    return np.max(spectrum)
+
+def analyze_power_dependence(particles, wavelength=532, integration_range=None, noise_threshold=0.25):
+    """
+    Analyze power dependence with optional wavelength integration range
+    
+    Parameters:
+    -----------
+    particles : dict
+        Dictionary containing processed particle data
+    wavelength : int
+        Excitation wavelength (532 or 820)
+    integration_range : tuple, optional
+        (min_wavelength, max_wavelength) for integration range
+    noise_threshold : float
+        Threshold for filtering out noisy data (in cts mW^-1 s^-1)
+    """
+    def calculate_area(pl_spectrum, wavelengths, range_limits=None):
+        if range_limits:
+            min_wl, max_wl = range_limits
+            mask = (wavelengths >= min_wl) & (wavelengths <= max_wl)
+            wavelengths = wavelengths[mask]
+            pl_spectrum = pl_spectrum[mask]
+        
+        if wavelengths[0] > wavelengths[-1]:
+            wavelengths = wavelengths[::-1]
+            pl_spectrum = pl_spectrum[::-1]
+        return abs(np.trapz(pl_spectrum, wavelengths))
+
+    plt.figure(figsize=(10, 7))
+    
+    all_intensities = []
+    powers = None
+    valid_particles = 0
+    total_particles = 0
+    
+    for particle_name, data in particles.items():
+        total_particles += 1
+        pl_data = data[f'pl_{wavelength}']
+        wavelengths = data[f'pl_{wavelength}_wavelengths']
+        current_powers = data[f'pl_{wavelength}_powers']
+        
+        if powers is None:
+            powers = current_powers
+        
+        if pl_data and wavelengths is not None:
+            # Check highest intensity in the spectrum within integration range
+            max_pl_intensity = max([check_intensity_in_range(spectrum, wavelengths, integration_range) 
+                                  for spectrum in pl_data])
+            if wavelength == 820 and max_pl_intensity <= noise_threshold:
+                print(f"Skipping {particle_name}: Max PL intensity in range ({max_pl_intensity:.3f}) below threshold")
+                continue
+            
+            integrated_intensities = [calculate_area(spectrum, wavelengths, integration_range) 
+                                    for spectrum in pl_data]
+            
+            valid_particles += 1
+            plt.plot(powers, integrated_intensities, 'o-', alpha=0.3, label=particle_name)
+            all_intensities.append(integrated_intensities)
+    
+    if all_intensities:
+        all_intensities = np.array(all_intensities)
+        mean_intensities = np.mean(all_intensities, axis=0)
+        std_error = np.std(all_intensities, axis=0) / np.sqrt(len(all_intensities))
+        
+        plt.errorbar(powers, mean_intensities, yerr=std_error,
+                    fmt='o-', color='black', linewidth=2, label='Average',
+                    markersize=8, capsize=5)
+        
+        plt.xlabel('Laser Power (µW)')
+        plt.ylabel('Integrated PL intensity\n(cts mW$^{-1}$s$^{-1}$)')
+        plt.xscale('log')
+        plt.yscale('log')
+        integration_range_text = f" ({integration_range[0]}-{integration_range[1]}nm)" if integration_range else ""
+        plt.title(f'{wavelength}nm Power Dependence{integration_range_text}\n'
+                 f'Valid particles: {valid_particles}/{total_particles}')
+        plt.grid(True, alpha=0.3)
+        
+        print(f"\n{wavelength}nm Power Dependence Statistics{integration_range_text}:")
+        print(f"Analyzed {valid_particles} out of {total_particles} particles")
+        print("Power (µW) | Mean Intensity | Std Error")
+        print("-" * 45)
+        for p, m, s in zip(powers, mean_intensities, std_error):
+            print(f"{p:9.1f} | {m:.2e} | {s:.2e}")
+        
+        return powers, mean_intensities, std_error
+    else:
+        print(f"No valid data found for {wavelength}nm analysis")
+        plt.close()
+        return None, None, None
+
+def analyze_power_dependence_norm1(particles, wavelength=532, integration_range=None, noise_threshold=0.25):
+    """
+    Analyze power dependence with normalization to the first (lowest) power point
+    with optional wavelength integration range
+    """
+    def calculate_area(pl_spectrum, wavelengths, range_limits=None):
+        if range_limits:
+            min_wl, max_wl = range_limits
+            mask = (wavelengths >= min_wl) & (wavelengths <= max_wl)
+            wavelengths = wavelengths[mask]
+            pl_spectrum = pl_spectrum[mask]
+            
+        if wavelengths[0] > wavelengths[-1]:
+            wavelengths = wavelengths[::-1]
+            pl_spectrum = pl_spectrum[::-1]
+        return abs(np.trapz(pl_spectrum, wavelengths))
+    
+    plt.figure(figsize=(10, 7))
+    
+    all_intensities = []
+    normalized_intensities = []
+    powers = None
+    valid_particles = 0
+    total_particles = 0
+    
+    for particle_name, data in particles.items():
+        total_particles += 1
+        pl_data = data[f'pl_{wavelength}']
+        wavelengths = data[f'pl_{wavelength}_wavelengths']
+        current_powers = data[f'pl_{wavelength}_powers']
+        
+        if powers is None:
+            powers = current_powers
+        
+        if pl_data and wavelengths is not None:
+            # Check highest intensity in the spectrum within integration range
+            max_pl_intensity = max([check_intensity_in_range(spectrum, wavelengths, integration_range) 
+                                  for spectrum in pl_data])
+            if wavelength == 820 and max_pl_intensity <= noise_threshold:
+                print(f"Skipping {particle_name}: Max PL intensity in range ({max_pl_intensity:.3f}) below threshold")
+                continue
+            
+            integrated_intensities = [calculate_area(spectrum, wavelengths, integration_range) 
+                                    for spectrum in pl_data]
+            
+            valid_particles += 1
+            all_intensities.append(integrated_intensities)
+            
+            normalized = np.array(integrated_intensities) / integrated_intensities[0]
+            normalized_intensities.append(normalized)
+            
+            plt.plot(powers, normalized, 'o-', alpha=0.3, label=particle_name)
+    
+    if normalized_intensities:
+        normalized_intensities = np.array(normalized_intensities)
+        mean_intensities = np.mean(normalized_intensities, axis=0)
+        std_error = np.std(normalized_intensities, axis=0) / np.sqrt(len(normalized_intensities))
+        
+        plt.errorbar(powers, mean_intensities, yerr=std_error,
+                    fmt='o-', color='black', linewidth=2, label='Average',
+                    markersize=8, capsize=5)
+        
+        plt.xlabel('Laser Power (µW)')
+        plt.ylabel('Normalized PL Intensity (a.u.)')
+        integration_range_text = f" ({integration_range[0]}-{integration_range[1]}nm)" if integration_range else ""
+        plt.title(f'{wavelength}nm Power Dependence{integration_range_text}\n'
+                 f'Valid particles: {valid_particles}/{total_particles}')
+        plt.grid(True, alpha=0.3)
+        
+        print(f"\n{wavelength}nm Power Dependence Statistics{integration_range_text}:")
+        print(f"Analyzed {valid_particles} out of {total_particles} particles")
+        print("Power (µW) | Normalized Intensity | Std Error")
+        print("-" * 50)
+        for p, m, s in zip(powers, mean_intensities, std_error):
+            print(f"{p:9.1f} | {m:18.2f} | {s:.2e}")
+        
+        return powers, mean_intensities, std_error
+    else:
+        print(f"No valid data found for {wavelength}nm analysis")
+        plt.close()
+        return None, None, None
+
+# Parameters
+low_lim_DF = 490
+high_lim_DF = 900
+
+# Power correction factors
+POWER_CORRECTION_532 = 0.035381750465549346
+POWER_CORRECTION_820 = 0.097
+
+# Example usage
+file_path = r'C:\NP_python\lab1\cdse-100NpoM\new.h5' 
+
+# Print file structure (optional)
+# print_hdf5_structure(file_path)
+
+# Load and process data
+particles_data = load_and_process_data(file_path, 
+                                     scan_folder='scan_1', 
+                                     particle_range=(0, 10))
+
+# Generate plots
+#plot_data(particles_data)
+
+# Analyze power dependence
+analyze_power_dependence(particles_data, wavelength=532)
+analyze_power_dependence(particles_data, wavelength=820, integration_range=(600, 680), noise_threshold=0.4)
+#analyze_power_dependence_norm1(particles_data, wavelength=532)
+#analyze_power_dependence_norm1(particles_data, wavelength=820, integration_range=(600, 680), noise_threshold=0.45)
+

@@ -1,0 +1,3 @@
+Total_spe_num: 162
+Normal_spe_num: 130
+Weird_spe_num: 32
