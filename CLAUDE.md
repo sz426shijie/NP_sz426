@@ -3,8 +3,11 @@
 Data-analysis codebase for a paper on two-photon absorption (TPA) of CdSe quantum
 dots in nanoparticle-on-mirror (NPoM) plasmonic cavities. Raw data lives in HDF5
 files which are **excluded from git** (`.gitignore: *.h5`, files are 100 MB–1 GB);
-they exist on the author's Windows machine under `C:\NP_python\lab1\` which maps
-1:1 to this repo root.
+they exist on the author's Windows machine under `C:\NP_python\lab1\`.
+
+All project files (scripts, CSVs, figures) live under **`cdse/zns_100nm/`** in
+this repo — that folder maps to `C:\NP_python\lab1\` on the author's machine.
+File references below are relative to `cdse/zns_100nm/`.
 
 ## Main working file
 
